@@ -44,7 +44,7 @@ public class VolunteerResponseService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Волонтёр не найден");
         }
         response.setId(null);
-        // Время создания всегда проставляет сам сервер (требование задания)
+        // Время создания всегда проставляет сам сервер
         response.setCreatedAt(LocalDateTime.now());
         return responseRepo.save(response);
     }
