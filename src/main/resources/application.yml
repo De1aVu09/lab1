@@ -1,3 +1,17 @@
 spring:
   application:
     name: 1БИБ23407
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/volunteer_db}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      # update — Hibernate сам создаст и обновит таблицы в PostgreSQL по твоим Java-классам
+      ddl-auto: update
+    # Показывать SQL-запросы в консоли IDEA (очень удобно для проверки и защиты)
+    show-sql: true
+    properties:
+      hibernate:
+        format_sql: true

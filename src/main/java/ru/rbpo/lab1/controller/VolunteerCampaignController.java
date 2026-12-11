@@ -47,4 +47,10 @@ public class VolunteerCampaignController {
     public void delete(@PathVariable Long id) {
         service.delete(id);
     }
+    // Бизнес-операция 1: Запуск новой волонтёрской акции координатором
+    @PostMapping("/launch")
+    @ResponseStatus(HttpStatus.CREATED)
+    public VolunteerCampaign launch(@RequestBody VolunteerCampaign campaign) {
+        return service.launchCampaign(campaign);
+    }
 }

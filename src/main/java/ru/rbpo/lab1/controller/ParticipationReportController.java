@@ -47,4 +47,16 @@ public class ParticipationReportController {
     public void delete(@PathVariable Long id) {
         service.delete(id);
     }
+    // Бизнес-операция 4: Отправка отчёта об участии
+    @PostMapping("/submit")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ParticipationReport submit(@RequestBody ParticipationReport report) {
+        return service.submitReport(report);
+    }
+
+    // Бизнес-операция 5: Подтверждение отчёта координатором и автозавершение акции
+    @PatchMapping("/{id}/confirm")
+    public ParticipationReport confirm(@PathVariable Long id) {
+        return service.confirmReport(id);
+    }
 }

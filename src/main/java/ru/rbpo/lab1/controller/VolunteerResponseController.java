@@ -47,4 +47,16 @@ public class VolunteerResponseController {
     public void delete(@PathVariable Long id) {
         service.delete(id);
     }
+    // Бизнес-операция 2: Подача заявки волонтёра на задачу
+    @PostMapping("/apply")
+    @ResponseStatus(HttpStatus.CREATED)
+    public VolunteerResponse apply(@RequestBody VolunteerResponse response) {
+        return service.applyForTask(response);
+    }
+
+    // Бизнес-операция 3: Одобрение отклика координатором (списывает 1 место из задачи)
+    @PatchMapping("/{id}/approve")
+    public VolunteerResponse approve(@PathVariable Long id) {
+        return service.approveResponse(id);
+    }
 }
