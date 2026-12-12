@@ -9,9 +9,17 @@ spring:
   jpa:
     hibernate:
       # update — Hibernate сам создаст и обновит таблицы в PostgreSQL по твоим Java-классам
-      ddl-auto: update
+      ddl-auto: validate
     # Показывать SQL-запросы в консоли IDEA (очень удобно для проверки и защиты)
     show-sql: true
     properties:
       hibernate:
         format_sql: true
+jwt:
+  # Секретный ключ для подписи HS256 (минимум 32 символа / 256 бит)
+  # Можно переопределить через переменную окружения JWT_SECRET
+  secret: ${JWT_SECRET:VolunteerHelpSuperSecretKeyForRBPO2026Lab5MustBeAtLeast32Bytes!}
+  # Время жизни access-токена в миллисекундах (15 минут = 900000 мс)
+  access-expiration-ms: 900000
+  # Время жизни refresh-токена в миллисекундах (7 дней = 604800000 мс)
+  refresh-expiration-ms: 604800000

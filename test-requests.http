@@ -1,150 +1,81 @@
 ### =========================================================================
-### ЛАБОРАТОРНАЯ РАБОТА №4: АУТЕНТИФИКАЦИЯ И АВТОРИЗАЦИЯ В SPRING SECURITY
-### Стартовые аккаунты (создаются автоматически в DataInitializer):
-### - ADMIN:       admin@volunteer.ru / Admin123!
-### - COORDINATOR: coord@volunteer.ru / Coord123!
+### ЛАБОРАТОРНАЯ РАБОТА №5 — JWT Access/Refresh и управление сессиями
 ### =========================================================================
 
-### 1. [NEG 401] Попытка доступа к защищённому API без аутентификации (ожидаем 401 Unauthorized)
-GET http://localhost:8080/api/volunteer-campaigns
-
-### 2. [NEG 400] Регистрация со слабым паролем (ожидаем 400 Bad Request)
-POST http://localhost:8080/api/auth/register
+### 1. Вход существующего пользователя (Координатор) -> 200 OK + пара токенов
+POST http://localhost:8080/auth/login
 Content-Type: application/json
 
 {
-  "fullName": "Петров Пётр",
-  "email": "petrov@volunteer.ru",
-  "password": "123"
+  "email": "coord@volunteer.ru",
+  "password": "Coord123!",
+  "deviceId": "IntelliJ-HTTP-Client-1"
 }
-
-### 3. [POS 201] Регистрация нового волонтёра (роль VOLUNTEER назначается принудительно)
-POST http://localhost:8080/api/auth/register
-Content-Type: application/json
-
-{
-  "fullName": "Петров Пётр",
-  "email": "petrov@volunteer.ru",
-  "password": "VolPassword1!"
-}
-
-### 4. [NEG 409] Повторная регистрация с тем же email (ожидаем 409 Conflict)
-POST http://localhost:8080/api/auth/register
-Content-Type: application/json
-
-{
-  "fullName": "Петров Дубликат",
-  "email": "petrov@volunteer.ru",
-  "password": "VolPassword1!"
-}
-
-### 5. [POS 200] Проверка текущего профиля волонтёра (/api/auth/me)
-GET http://localhost:8080/api/auth/me
-Authorization: Basic petrov@volunteer.ru VolPassword1!
-
-### 6. [POS 200] Получение CSRF-токена для выполнения изменяющих запросов (POST, PATCH, DELETE)
-GET http://localhost:8080/api/auth/csrf
-Authorization: Basic coord@volunteer.ru Coord123!
 
 > {%
-    client.global.set("csrf_token", response.body.token);
+    client.global.set("access_token", response.body.accessToken);
+    client.global.set("refresh_token", response.body.refreshToken);
 %}
 
-### 7. [NEG 403] Попытка изменить данные БЕЗ заголовка X-XSRF-TOKEN (ожидаем 403 Forbidden)
-POST http://localhost:8080/api/volunteer-campaigns/launch
-Authorization: Basic coord@volunteer.ru Coord123!
+### 2. Регистрация нового волонтёра -> 201 Created + пара токенов
+POST http://localhost:8080/auth/register
 Content-Type: application/json
 
 {
-  "title": "Акция без CSRF"
+  "fullName": "Лаврентьев Тимофей",
+  "email": "timofey.lab5@volunteer.ru",
+  "password": "User1234!"
 }
 
-### 8. [NEG 403] Попытка волонтёра запустить акцию (недостаточно прав роли — ожидаем 403 Forbidden)
-POST http://localhost:8080/api/volunteer-campaigns/launch
-Authorization: Basic petrov@volunteer.ru VolPassword1!
-X-XSRF-TOKEN: {{csrf_token}}
+### 3. Ошибка входа (неверный пароль) -> 401 Unauthorized (без токенов в ответе)
+POST http://localhost:8080/auth/login
 Content-Type: application/json
 
 {
-  "title": "Попытка волонтёра создать акцию"
+  "email": "coord@volunteer.ru",
+  "password": "WrongPassword1!"
 }
 
-### 9. [POS 201] БИЗНЕС-ОПЕРАЦИЯ 1: Запуск волонтёрской акции от имени координатора
-POST http://localhost:8080/api/volunteer-campaigns/launch
-Authorization: Basic coord@volunteer.ru Coord123!
-X-XSRF-TOKEN: {{csrf_token}}
+### 4. Запрос к защищённому ресурсу с ACCESS-токеном -> 200 OK
+GET http://localhost:8080/auth/me
+Authorization: Bearer {{access_token}}
+
+### 5. Попытка доступа к защищённому ресурсу с REFRESH-токеном вместо ACCESS -> 401 Unauthorized
+GET http://localhost:8080/auth/me
+Authorization: Bearer {{refresh_token}}
+
+### 6. Обновление пары токенов через /auth/refresh -> 200 OK
+### (В БД старая сессия станет USED, а новая — ACTIVE)
+POST http://localhost:8080/auth/refresh
 Content-Type: application/json
 
 {
-  "title": "Помощь приюту для животных",
-  "endDate": "2026-12-31"
+  "refreshToken": "{{refresh_token}}"
 }
 
-### 10. [POS 201] Создание задачи в рамках запущенной акции (от имени координатора-владельца)
-POST http://localhost:8080/api/volunteer-tasks
-Authorization: Basic coord@volunteer.ru Coord123!
-X-XSRF-TOKEN: {{csrf_token}}
+> {%
+    client.global.set("old_refresh_token", client.global.get("refresh_token"));
+    client.global.set("new_access_token", response.body.accessToken);
+    client.global.set("new_refresh_token", response.body.refreshToken);
+%}
+
+### 7. Повторное использование старого (USED) refresh-токена -> 401 Unauthorized
+### (В БД старая сессия перейдёт из USED в REVOKED!)
+POST http://localhost:8080/auth/refresh
 Content-Type: application/json
 
 {
-  "campaignId": 1,
-  "requiredParticipants": 5,
-  "startTime": "2026-12-20T10:00:00",
-  "durationHours": 4
+  "refreshToken": "{{old_refresh_token}}"
 }
 
-### 11. [POS 201] БИЗНЕС-ОПЕРАЦИЯ 2: Подача заявки волонтёра на задачу (от имени petrov@volunteer.ru)
-POST http://localhost:8080/api/volunteer-responses/apply
-Authorization: Basic petrov@volunteer.ru VolPassword1!
-X-XSRF-TOKEN: {{csrf_token}}
+### 8. Проверка доступа к защищённому ресурсу с НОВЫМ access-токеном -> 200 OK
+GET http://localhost:8080/api/volunteer-campaigns
+Authorization: Bearer {{new_access_token}}
+
+### 9. Попытка обновить токены с поддельным/некорректным refreshToken -> 401 Unauthorized
+POST http://localhost:8080/auth/refresh
 Content-Type: application/json
 
 {
-  "taskId": 1
-}
-
-### 12. [POS 200] БИЗНЕС-ОПЕРАЦИЯ 3: Одобрение отклика координатором (списывается 1 место)
-PATCH http://localhost:8080/api/volunteer-responses/1/approve
-Authorization: Basic coord@volunteer.ru Coord123!
-X-XSRF-TOKEN: {{csrf_token}}
-
-### 13. [POS 201] БИЗНЕС-ОПЕРАЦИЯ 4: Отправка отчёта об участии волонтёром
-POST http://localhost:8080/api/participation-reports/submit
-Authorization: Basic petrov@volunteer.ru VolPassword1!
-X-XSRF-TOKEN: {{csrf_token}}
-Content-Type: application/json
-
-{
-  "responseId": 1,
-  "actualHours": 4
-}
-
-### 14. [POS 200] БИЗНЕС-ОПЕРАЦИЯ 5: Подтверждение отчёта координатором и автозавершение акции
-PATCH http://localhost:8080/api/participation-reports/1/confirm
-Authorization: Basic coord@volunteer.ru Coord123!
-X-XSRF-TOKEN: {{csrf_token}}
-
-### 15. [POS 200] Проверка учёта состояния учётной записи: ADMIN блокирует волонтёра (id=3)
-PATCH http://localhost:8080/api/users/3/status
-Authorization: Basic admin@volunteer.ru Admin123!
-X-XSRF-TOKEN: {{csrf_token}}
-Content-Type: application/json
-
-{
-  "enabled": false,
-  "accountNonLocked": false
-}
-
-### 16. [NEG 401] Попытка заблокированного волонтёра войти в систему (ожидаем 401 Unauthorized)
-GET http://localhost:8080/api/auth/me
-Authorization: Basic petrov@volunteer.ru VolPassword1!
-
-### 17. [NEG 403] Контекстная авторизация: чужой координатор пытается изменить акцию первого координатора (ожидаем 403 Forbidden)
-PATCH http://localhost:8080/api/volunteer-campaigns/1
-Authorization: Basic coord2@volunteer.ru Coord123!
-X-XSRF-TOKEN: {{csrf_token}}
-Content-Type: application/json
-
-{
-  "title": "Попытка чужого координатора изменить акцию"
+  "refreshToken": "invalid.jwt.token"
 }

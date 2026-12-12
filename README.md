@@ -1,36 +1,44 @@
-# Лабораторная работа №4: Аутентификация и авторизация в Spring Security
+# Лабораторная работа №5: JWT Access/Refresh и управление сессиями
 
-**Студент:** Лаврентьев Тимофей, группа БАС2402  
-**Вариант 17:** Предметная область «Волонтёрская помощь»  
-**Стек:** Java 17, Spring Boot 4.2.0, Spring Security, Spring Data JPA, PostgreSQL
+* **Студент:** Лаврентьев Тимофей, группа БАС2402
+* **Вариант 17:** «Волонтёрская помощь» (Волонтёрские акции)
+* **Стек:** Java 17, Spring Boot 4.2.0, Spring Security, Spring Data JPA, PostgreSQL, JJWT (HS256)
 
-## 1. Реализованные механизмы безопасности
+---
 
-* **Аутентификация (`HTTP Basic Auth`) и хранилище пользователей (`PostgreSQL`)**:
-  * Учётные записи хранятся в таблице `users` (`User` + `CustomUserDetailsService`).
-  * Пароли хешируются с помощью `BCryptPasswordEncoder` и никогда не возвращаются в JSON-ответах (`@JsonProperty(access = JsonProperty.Access.WRITE_ONLY)`).
-  * Учитывается состояние учётной записи: флаги `enabled` (активность) и `accountNonLocked` (блокировка). При значении `false` вход запрещается (`401 Unauthorized`).
-* **Защита от CSRF**:
-  * Включена защита через `CookieCsrfTokenRepository.withHttpOnlyFalse()`.
-  * Для изменяющих запросов (`POST`, `PATCH`, `DELETE`) требуется заголовок `X-XSRF-TOKEN`, значение которого можно получить через `GET /api/auth/csrf`.
-* **Регистрация и валидация (`POST /api/auth/register`)**:
-  * Проверка уникальности `email` (возврат `409 Conflict` при дубликате).
-  * Проверка надёжности пароля (от 8 до 64 символов, заглавная и строчная буквы, цифра и спецсимвол).
-  * Защита от повышения привилегий: DTO `RegisterRequest` не принимает поле `role`, новым пользователям принудительно назначается базовая роль `VOLUNTEER`.
-* **Ролевая и контекстная авторизация (`SecurityFilterChain` + `@PreAuthorize` + проверки в сервисах)**:
-  * `VOLUNTEER`: просмотр данных, подача откликов (`/apply`), отзыв своих заявок, отправка отчётов (`/submit`) только по своим одобренным заявкам.
-  * `COORDINATOR`: запуск акций (`/launch`), управление задачами, одобрение откликов (`/{id}/approve`) и подтверждение отчётов (`/{id}/confirm`) **только в рамках своих собственных акций**.
-  * `ADMIN`: управление пользователями, назначение ролей (`PATCH /api/users/{id}/role`) и блокировка/активация учётных записей (`PATCH /api/users/{id}/status`).
-* **Единая обработка ошибок (`GlobalExceptionHandler`)**:
-  * Приложение возвращает структурированный JSON без стека вызовов (`stack trace`) и разделяет `401 Unauthorized`, `403 Forbidden`, `400 Bad Request`, `404 Not Found` и `409 Conflict`.
+## 1. Реализованные механизмы JWT и управления сессиями
+
+1. **Серверная таблица сессий (`user_sessions`) и модель данных:**
+   * Перечисление статусов сессии `SessionStatus`: `ACTIVE`, `USED`, `REVOKED`.
+   * JPA-сущность `UserSession` (поля: `id` UUID, `username`, `device_id`, `access_token`, `refresh_token`, `access_token_expiry`, `refresh_token_expiry`, `status`).
+   * Репозиторий `UserSessionRepository` с пессимистичной блокировкой (`@Lock(LockModeType.PESSIMISTIC_WRITE)`) для защиты от гонки при одновременных запросах обновления токенов.
+   * Сервисной роли PostgreSQL `volunteer_user` выданы минимально необходимые права (`SELECT, INSERT, UPDATE`) на таблицу `user_sessions`.
+2. **Генерация и валидация JWT (`JwtTokenProvider`):**
+   * Подпись токенов по алгоритму **HS256**.
+   * Раздельная генерация и проверка `access`- и `refresh`-токенов с уникальным идентификатором `jti` при каждой выдаче.
+   * Обязательная проверка подписи, срока действия (`exp` с точностью до секунды), наличия всех обязательных claims (`sub`, `jti`, `iat`, `exp`, `type`) и строгого соответствия значения `type`.
+3. **Stateless-аутентификация (`JwtAuthenticationFilter`, `SecurityConfig`):**
+   * Сессии переведены в режим `SessionCreationPolicy.STATELESS`.
+   * Доступ к защищённым эндпоинтам выполняется по заголовку `Authorization: Bearer <accessToken>`. Попытка передать `refreshToken` на защищённые маршруты отклоняется со статусом `401 Unauthorized`.
+4. **Выдача, ротация и отзыв токенов (`TokenSessionService`, `AuthController`):**
+   * `POST /auth/login` (`200 OK`) — вход по email и паролю с выдачей пары `{ "accessToken", "refreshToken" }` и сохранением сессии со статусом `ACTIVE`.
+   * `POST /auth/register` (`201 Created`) — регистрация нового волонтёра и выдача пары токенов в единой транзакции (`@Transactional`).
+   * `POST /auth/refresh` (`200 OK`) — обмен действующего `refreshToken` на новую пару токенов с переводом прежней сессии в `USED` и созданием новой сессии `ACTIVE`.
+   * **Защита от повторного использования:** при попытке повторно отправить ещё не истёкший `refreshToken` со статусом `USED` сервер переводит запись в статус `REVOKED` и возвращает `401 Unauthorized`.
+
+---
 
 ## 2. Стартовые учётные записи (создаются автоматически в `DataInitializer`)
 
-| Роль | Email (Логин) | Пароль |
+| Роль | Email (логин) | Пароль |
 | :--- | :--- | :--- |
-| **ADMIN** | `admin@volunteer.ru` | `Admin123!` |
-| **COORDINATOR** | `coord@volunteer.ru` | `Coord123!` |
+| `ADMIN` | `admin@volunteer.ru` | `Admin123!` |
+| `COORDINATOR` | `coord@volunteer.ru` | `Coord123!` |
+| `COORDINATOR` | `coord2@volunteer.ru` | `Coord123!` |
 
-## 3. Коллекция запросов
+---
 
-Готовая коллекция HTTP-запросов для проверки всех сценариев (регистрация, валидация пароля, CSRF, отказ в доступе 401/403, 5 бизнес-операций и блокировка пользователя) находится в файле [`test-requests.http`](test-requests.http).
+## 3. Переменные окружения и тестирование
+
+* **Переменные окружения:** `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET` (ключ HS256 длиной не менее 32 байт).
+* **Коллекция запросов:** примеры HTTP-запросов для проверки входа, регистрации, доступа по Bearer-токену, обновления пары и отзыва при повторном использовании `refreshToken` находятся в файле `test-requests.http`.

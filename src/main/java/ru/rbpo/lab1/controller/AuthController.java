@@ -2,43 +2,77 @@ package ru.rbpo.lab1.controller;
 
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.web.csrf.CsrfToken;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
+import ru.rbpo.lab1.dto.LoginRequest;
+import ru.rbpo.lab1.dto.RefreshRequest;
 import ru.rbpo.lab1.dto.RegisterRequest;
+import ru.rbpo.lab1.dto.TokenPairResponse;
 import ru.rbpo.lab1.model.User;
+import ru.rbpo.lab1.service.TokenSessionService;
 import ru.rbpo.lab1.service.UserService;
 
 import java.util.Map;
 
 @RestController
-@RequestMapping("/api/auth")
+@RequestMapping({"/auth", "/api/auth"})
 public class AuthController {
 
     private final UserService userService;
+    private final TokenSessionService tokenSessionService;
+    private final AuthenticationManager authenticationManager;
 
-    public AuthController(UserService userService) {
+    public AuthController(UserService userService,
+                          TokenSessionService tokenSessionService,
+                          AuthenticationManager authenticationManager) {
         this.userService = userService;
+        this.tokenSessionService = tokenSessionService;
+        this.authenticationManager = authenticationManager;
     }
 
-    // Публичный эндпоинт для самостоятельной регистрации (выдаёт только роль VOLUNTEER)
+    /**
+     * Вход пользователя по email и паролю.
+     * Возвращает 200 OK и пару { "accessToken": "...", "refreshToken": "..." }.
+     */
+    @PostMapping("/login")
+    public TokenPairResponse login(@Valid @RequestBody LoginRequest request) {
+        Authentication authentication = authenticationManager.authenticate(
+                new UsernamePasswordAuthenticationToken(request.getEmail(), request.getPassword())
+        );
+
+        User user = userService.getByEmail(authentication.getName());
+        return tokenSessionService.issueTokenPair(user, request.getDeviceId());
+    }
+
+    /**
+     * Самостоятельная регистрация пользователя с выдачей пары токенов.
+     * Возвращает 201 Created и пару { "accessToken": "...", "refreshToken": "..." }.
+     * Аннотация @Transactional гарантирует, что при ошибке сохранения сессии в БД
+     * создание пользователя также откатится.
+     */
     @PostMapping("/register")
     @ResponseStatus(HttpStatus.CREATED)
-    public User register(@Valid @RequestBody RegisterRequest request) {
-        return userService.register(request);
+    @Transactional
+    public TokenPairResponse register(@Valid @RequestBody RegisterRequest request) {
+        User createdUser = userService.register(request);
+        return tokenSessionService.issueTokenPair(createdUser, null);
     }
 
-    // Эндпоинт для явного получения CSRF-токена и установки cookie XSRF-TOKEN
-    @GetMapping("/csrf")
-    public Map<String, String> getCsrfToken(CsrfToken csrfToken) {
-        return Map.of(
-                "headerName", csrfToken.getHeaderName(),
-                "parameterName", csrfToken.getParameterName(),
-                "token", csrfToken.getToken()
-        );
+    /**
+     * Обновление пары токенов по действующему refresh-токену.
+     * Возвращает 200 OK и новую пару { "accessToken": "...", "refreshToken": "..." }.
+     */
+    @PostMapping("/refresh")
+    public TokenPairResponse refresh(@Valid @RequestBody RefreshRequest request) {
+        return tokenSessionService.refreshTokenPair(request.getRefreshToken());
     }
 
-    // Проверка текущего авторизованного пользователя и его прав
+    /**
+     * Проверка текущего авторизованного пользователя по Bearer Access-токену.
+     */
     @GetMapping("/me")
     public Map<String, Object> getCurrentUser(Authentication authentication) {
         User currentUser = userService.getByEmail(authentication.getName());
